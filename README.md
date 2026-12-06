@@ -22,7 +22,7 @@ App 由配對 Boot 啟動。App 的 HEX／BIN 僅涵蓋 App 區域，Boot 使用
 
 ## 完整指南
 
-完整指南以繁體中文提供：[Markdown](docs/PROJECT_GUIDE.md) · [離線 HTML](docs/PROJECT_GUIDE.html) · [PDF](docs/PROJECT_GUIDE.pdf)
+[Markdown](docs/PROJECT_GUIDE.md) · [離線 HTML](docs/PROJECT_GUIDE.html) · [PDF](docs/PROJECT_GUIDE.pdf)
 
 - [接線與供電](docs/PROJECT_GUIDE.html#接線與供電)
 - [Boot mode 與版載 J-Link](docs/PROJECT_GUIDE.html#Boot-mode-與版載-J-Link)
@@ -30,8 +30,8 @@ App 由配對 Boot 啟動。App 的 HEX／BIN 僅涵蓋 App 區域，Boot 使用
 
 配對工程：`Sample_Project_RA6M3_ISP_Boot_loader_Xmodem`、`Sample_Project_RA6M3_ISP_Boot_loader_Xmodem_app`。獨立傳輸工程：`Sample_Project_RA6M3_Xmodem_Transfer`。
 
-- 一般 Flash 執行時，J16 保持開路。J10 DEBUG USB 提供版載 J-Link／SWD 燒錄。
-- SCI7 Log 使用獨立、相容 3.3 V 的 USB-UART adapter，連接 J23，與 debug 連線分開。
+J16 保持開路以執行使用者 Flash。J10 DEBUG USB 提供版載 J-Link／SWD 燒錄。
+SCI7 Log 使用 J23 上的獨立 3.3 V 相容 USB-UART，與除錯連線分開。
 
 ## UART terminal 與 ALIVE
 
@@ -46,13 +46,20 @@ App 由配對 Boot 啟動。App 的 HEX／BIN 僅涵蓋 App 區域，Boot 使用
 ## 封包 trace
 
 - Custom Transfer 與 App 沿用 RL78／RH850 的 framed RX／TX 格式，包含 sequence、command、length 與完整 payload。
-- Payload 使用大寫十六進位，每行 8 bytes，以 CRLF 換行。最後不足 8 bytes 的資料也以 CRLF 完整換行，空 payload 顯示 `data=[]`。
+- Payload 使用大寫十六進位，每行 8 bytes。最後不足 8 bytes 的資料也完整換行，空 payload 顯示 `data=[]`。
 - 格式化由前景透過完整 `tiny_printf()` 處理。中斷 callback 僅排入資料。
 - 4 筆有界佇列讓資料協定在 Log 輸出跟不上時仍可繼續處理。佇列滿時顯示 `TRACE ISP LOG_DROP=0xNNNN`。
 - I2C TX 於實體回覆完成後才列印。放棄的回覆不列為已送達。
 - 每秒 ALIVE 等待封包 trace 結束後再輸出，期間保留 timer 事件。
 - Xmodem 的 framed command 沿用 UART trace 標籤。CRC128 串流持續服務，不逐一列印所有 raw block。
 - `src/isp_project_config.h` 的 `RA6M3_LOG_ENABLE` 控制診斷 trace 與週期 Log。Boot 不加入封包 trace。
+
+## 資料 UART 啟動
+
+- `IspProjectInit()` 在 installed-image CRC 檢查前，先透過 `Ra6m3BusInit()` 開啟 SCI8。
+- FSP 在依映像大小耗時的驗證前，先建立 TX idle-high 狀態。協定初始化完成前，RX 中斷僅將資料排入佇列。
+- UART 初始化失敗時，ISP 維持不可用，並在映像驗證、Flash 操作或 reset 要求前返回。
+- 完整回覆後才重置、映像驗證及 App-ready 的判定條件維持原樣。
 
 ## 角色與啟動流程
 
@@ -62,20 +69,13 @@ App 由配對 Boot 啟動。App 的 HEX／BIN 僅涵蓋 App 區域，Boot 使用
 - Boot 與 App 維持配對的映像及 IRQ 契約。
 - [實板驗證範圍、耗時與結果限制](https://released.github.io/slide_boot_loader_for_RA6/experiments.html#ra6m3-xmodem-update-measurements).
 
-## 資料 UART 啟動
-
-- `IspProjectInit()` 在 installed-image CRC 檢查前，先透過 `Ra6m3BusInit()` 開啟 SCI8。
-- FSP 在依映像大小耗時的驗證前，先建立 TX idle-high 狀態。協定初始化完成前，RX 中斷僅將資料排入佇列。
-- UART 初始化失敗時，ISP 維持不可用，並在映像驗證、Flash 操作或 reset 要求前返回。
-- 完整回覆後才重置、映像驗證及 App-ready 的判定條件維持原樣。
-
 ## XMODEM 流程
 
 - EK-RA6M3 v1 使用 SCI8 傳送 XMODEM-CRC128 資料，SCI7 獨立輸出 Log。
 - Standalone Transfer 以 command `0x24` 與 RAM sink 執行 PING／ECHO／counters 及 CRC128 串流。不需要 App BIN，也不擦寫 Flash。
 - 配對 Boot／App 支援正式 App，以及 64、128、256、512、1024、1952 KiB 更新映像。
 - 完成條件包含 END／EOT 回覆、完整映像 CRC、APP_READY 與全部 256-byte installed metadata。
-- 目前 Boot 在每個成功的 128-byte page 後輸出 Log。公開耗時包含文字輸出，並標示 Boot 量測設定。
+- `RA6M3_BOOT_LOG_ENABLE` 控制 Boot 文字，預設為 `0`。目前耗時表使用關閉 Boot Log 的設定，逐頁 Log 開啟的量測另外保留。
 - Host counter assessment 維持 `UNAVAILABLE`。Bridge UART counters 與 Device lifetime snapshot 保留各自的計數範圍。
 - [更新耗時與來源報告](https://released.github.io/slide_boot_loader_for_RA6/experiments.html#ra6m3-xmodem-update-measurements)。
 - 來源碼：[Transfer](https://github.com/released/Sample_Project_RA6M3_Xmodem_Transfer)／[Boot](https://github.com/released/Sample_Project_RA6M3_ISP_Boot_loader_Xmodem)／[App](https://github.com/released/Sample_Project_RA6M3_ISP_Boot_loader_Xmodem_app)。
